@@ -12,10 +12,10 @@
 name: "CodeQL Advanced"
 
 on:
-  #push:
-    #branches: [ "main" ]
-  #pull_request:
-    #branches: [ "main" ]
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
   #schedule:
     #- cron: '43 2 * * 6'
 
@@ -150,8 +150,23 @@ jobs:
       ##########################################################################
       # Wait for CodeQL indexing
       ##########################################################################
-      - name: Wait for CodeQL
-        run: sleep 60
+      - name: Wait for CodeQL Analysis
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          echo "Polling for CodeQL analysis on commit $COMMIT_SHA..."
+          for i in $(seq 1 20); do
+            LATEST=$(gh api \
+              "/repos/${{ github.repository }}/code-scanning/analyses?ref=${{ github.ref }}&per_page=1" \
+              --jq '.[0].commit_sha // empty' 2>/dev/null || true)
+            if [ "$LATEST" = "$COMMIT_SHA" ]; then
+              echo "Analysis ready for commit $COMMIT_SHA"
+              break
+            fi
+            echo "Attempt $i/20 — latest indexed commit: '$LATEST', waiting 30s..."
+            sleep 30
+          done
   
       ##########################################################################
       # Download alerts
@@ -197,6 +212,13 @@ jobs:
           
           with open("codeql-report.json","r",encoding="utf-8") as f:
               alerts = json.load(f)
+          
+          # Only include alerts whose most recent instance is on the current commit.
+          # Alerts from deleted files in older commits are excluded this way.
+          alerts = [
+              a for a in alerts
+              if a.get("most_recent_instance", {}).get("commit_sha") == commit_sha
+          ]
           
           rows = []
           summary = Counter()
