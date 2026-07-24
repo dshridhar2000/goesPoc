@@ -153,7 +153,7 @@ jobs:
       - name: Wait for CodeQL Analysis
         env:
           GH_TOKEN: ${{ github.token }}
-          COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           echo "Polling for CodeQL analysis on commit $COMMIT_SHA..."
           for i in $(seq 1 20); do
@@ -192,19 +192,12 @@ jobs:
           import html
           import json
           import os
-          import subprocess
           from collections import Counter
           from datetime import datetime
           
-          commit_sha = subprocess.check_output(
-              ["git","rev-parse","HEAD"],
-              text=True
-          ).strip()
+          commit_sha = os.environ.get("GITHUB_SHA", "")
           
-          short_sha = subprocess.check_output(
-              ["git","rev-parse","--short","HEAD"],
-              text=True
-          ).strip()
+          short_sha = commit_sha[:7]
           
           ref_name = os.environ.get("GITHUB_REF_NAME","")
           
