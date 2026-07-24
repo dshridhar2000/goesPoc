@@ -151,7 +151,7 @@ jobs:
       # Wait for CodeQL indexing
       ##########################################################################
       - name: Wait for CodeQL
-        run: sleep 20
+        run: sleep 60
   
       ##########################################################################
       # Download alerts
@@ -162,7 +162,7 @@ jobs:
         run: |
           gh api \
             -H "Accept: application/vnd.github+json" \
-            "/repos/${{ github.repository }}/code-scanning/alerts?per_page=100" \
+            "/repos/${{ github.repository }}/code-scanning/alerts?per_page=100&ref=${{ github.ref }}" \
             --paginate > codeql-report.json
   
       ##########################################################################
