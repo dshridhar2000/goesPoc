@@ -16,8 +16,8 @@ on:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
-  #schedule:
-   # - cron: '43 2 * * 6'
+  schedule:
+    - cron: '43 2 * * 6'
 
 jobs:
   analyze:
@@ -104,168 +104,136 @@ jobs:
       with:
         category: "/language:${{matrix.language}}"
     
-  generate-report:
-    name: Generate CodeQL CSV Report
-    needs: analyze
-    runs-on: ubuntu-latest
-  
-    permissions:
-      security-events: read
-      contents: read
-  
-    steps:
-  
-      - uses: actions/checkout@v4
-  
-      ##########################################################################
-      # Generate report name
-      ##########################################################################
-      - name: Generate Report Name
-        id: report
-        shell: bash
-        run: |
-          SHORT_SHA=$(git rev-parse --short HEAD)
-  
-          REF_NAME="${GITHUB_REF_NAME//\//-}"
-  
-          REPORT_DATE=$(date -u +"%d%b%Y")
-  
-          ARTIFACT_NAME="codeql-report-${REF_NAME}-${SHORT_SHA}"
-  
-          REPORT_FILE="${ARTIFACT_NAME}-${REPORT_DATE}.csv"
-  
-          echo "artifact_name=$ARTIFACT_NAME" >> "$GITHUB_OUTPUT"
-          echo "report_file=$REPORT_FILE" >> "$GITHUB_OUTPUT"
-  
-          echo "Artifact : $ARTIFACT_NAME"
-          echo "File     : $REPORT_FILE"
-  
-      ##########################################################################
-      # Wait for CodeQL indexing
-      ##########################################################################
-      - name: Wait for CodeQL
-        run: sleep 20
-  
-      ##########################################################################
-      # Download alerts
-      ##########################################################################
-      - name: Download CodeQL Alerts
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api \
-            -H "Accept: application/vnd.github+json" \
-            "/repos/${{ github.repository }}/code-scanning/alerts?per_page=100" \
-            --paginate > codeql-report.json
-  
-      ##########################################################################
-      # Generate CSV
-      ##########################################################################
-      - name: Generate CSV
-        shell: bash
-        run: |
-          python3 << 'EOF'
-  
-          import csv
-          import json
-          import os
-          import subprocess
-          from datetime import datetime
-  
-          commit_sha = subprocess.check_output(
-              ["git","rev-parse","HEAD"],
-              text=True
-          ).strip()
-  
-          short_sha = subprocess.check_output(
-              ["git","rev-parse","--short","HEAD"],
-              text=True
-          ).strip()
-  
-          ref_name = os.environ.get("GITHUB_REF_NAME","")
-  
-          scan_date = datetime.utcnow().strftime("%d-%b-%Y %H:%M:%S UTC")
-  
-          with open("codeql-report.json","r",encoding="utf-8") as f:
-              alerts = json.load(f)
-  
-          with open("report.csv","w",newline="",encoding="utf-8") as csvfile:
-  
-              writer = csv.writer(csvfile)
-  
-              writer.writerow([
-                  "Branch/Release",
-                  "Commit SHA",
-                  "Short Commit",
-                  "Scan Date",
-                  "Severity",
-                  "Rule ID",
-                  "Rule Name",
-                  "Description",
-                  "State",
-                  "Tool",
-                  "File",
-                  "Line",
-                  "Alert URL"
-              ])
-  
-              for alert in alerts:
-  
-                  rule = alert.get("rule",{})
-  
-                  severity = (
-                      rule.get("security_severity_level")
-                      or rule.get("severity")
-                      or "Unknown"
-                  )
-  
-                  location = (
-                      alert.get("most_recent_instance",{})
-                           .get("location",{})
-                  )
-  
-                  writer.writerow([
-                      ref_name,
-                      commit_sha,
-                      short_sha,
-                      scan_date,
-                      severity,
-                      rule.get("id",""),
-                      rule.get("name",""),
-                      rule.get("description",""),
-                      alert.get("state",""),
-                      alert.get("tool",{}).get("name",""),
-                      location.get("path",""),
-                      location.get("start_line",""),
-                      alert.get("html_url","")
-                  ])
-  
-          print(f"Generated CSV with {len(alerts)} alerts.")
-  
-          EOF
-  
-      ##########################################################################
-      # Rename
-      ##########################################################################
-      - name: Rename Report
-        run: |
-          mv report.csv "${{ steps.report.outputs.report_file }}"
-  
-      ##########################################################################
-      # Verify
-      ##########################################################################
-      - name: Verify
-        run: |
-          ls -lh
-          test -f "${{ steps.report.outputs.report_file }}"
-  
-      ##########################################################################
-      # Upload
-      ##########################################################################
-      - name: Upload Report
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.report.outputs.artifact_name }}
-          path: ${{ steps.report.outputs.report_file }}
-          retention-days: 90
-          if-no-files-found: error
+    - name: Download CodeQL Alerts
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh api \
+          -H "Accept: application/vnd.github+json" \
+          repos/${{ github.repository }}/code-scanning/alerts \
+          --paginate > codeql-report.json
+
+    - name: Generate Reports
+      shell: bash
+      run: |
+    
+        python3 << 'EOF'
+    
+        import json
+        import csv
+        from collections import Counter
+    
+        with open("codeql-report.json") as f:
+            alerts = json.load(f)
+    
+        severity_count = Counter()
+    
+        md = []
+    
+        md.append("# CodeQL Vulnerability Report\n")
+        md.append(f"Total Alerts: {len(alerts)}\n")
+    
+        rows = []
+    
+        for a in alerts:
+    
+            rule = a.get("rule", {})
+    
+            severity = (
+                rule.get("security_severity_level")
+                or rule.get("severity")
+                or "unknown"
+            )
+    
+            severity_count[severity] += 1
+    
+            desc = rule.get("description", "")
+    
+            rule_id = rule.get("id", "")
+    
+            state = a.get("state", "")
+    
+            tool = a.get("tool", {}).get("name", "")
+    
+            path = ""
+    
+            line = ""
+    
+            inst = a.get("most_recent_instance")
+    
+            if inst:
+                loc = inst.get("location", {})
+                path = loc.get("path", "")
+                line = loc.get("start_line", "")
+    
+            rows.append([
+                severity,
+                rule_id,
+                desc,
+                state,
+                tool,
+                path,
+                line
+            ])
+    
+        md.append("## Summary\n")
+    
+        md.append("| Severity | Count |\n")
+        md.append("|----------|------:|\n")
+    
+        for s, c in severity_count.items():
+            md.append(f"| {s} | {c} |\n")
+    
+        md.append("\n## Findings\n")
+    
+        md.append("| Severity | Rule | File | Line |\n")
+        md.append("|----------|------|------|-----:|\n")
+    
+        for r in rows:
+            md.append(
+                f"| {r[0]} | {r[1]} | {r[5]} | {r[6]} |\n"
+            )
+    
+        with open("report.md", "w") as f:
+            f.writelines(md)
+    
+        with open("report.csv", "w", newline="") as f:
+    
+            writer = csv.writer(f)
+    
+            writer.writerow([
+                "Severity",
+                "Rule",
+                "Description",
+                "State",
+                "Tool",
+                "File",
+                "Line"
+            ])
+    
+            writer.writerows(rows)
+    
+        EOF
+
+    - name: Install Pandoc
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y pandoc
+    
+    - name: Generate HTML Report
+      run: |
+        pandoc report.md \
+          --standalone \
+          --metadata title="CodeQL Vulnerability Report" \
+          -o report.html
+    
+    - name: Upload CodeQL Reports
+      uses: actions/upload-artifact@v4
+      with:
+        name: codeql-report-${{ github.ref_name }}
+        retention-days: 90
+        path: |
+          codeql-report.json
+          report.md
+          report.html
+          report.csv
